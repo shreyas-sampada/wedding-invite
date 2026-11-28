@@ -39,6 +39,13 @@
   const audio = $("#weddingAudio");
   audio.src = data.song.src;
   audio.volume = 0.25;
+  const SONG_PREVIEW_SECONDS = 60;
+  audio.addEventListener("timeupdate", () => {
+    if (audio.currentTime >= SONG_PREVIEW_SECONDS) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+  });
   let soundWanted = true;
   let heroVideo = null;
   if (data.heroVideo) {
@@ -90,6 +97,10 @@
     if (heroVideo) heroVideo.play().catch(() => {});
   });
   const heroArch = $(".hero-arch");
+  const heroPhoto = $(".hero-couple-photo");
+  heroPhoto.draggable = false;
+  ["contextmenu", "dragstart"].forEach((type) => heroPhoto.addEventListener(type, (event) => event.preventDefault()));
+  heroArch.addEventListener("contextmenu", (event) => event.preventDefault());
   const heroSection = $(".hero");
   let photoHoldTimer;
   function clearPhotoHighlight() {
@@ -119,9 +130,6 @@
     if (entry.isIntersecting) { entry.target.classList.add("is-visible"); revealObserver.unobserve(entry.target); }
   }), { threshold: 0.13 });
   document.querySelectorAll(".reveal").forEach((node) => revealObserver.observe(node));
-  const header = $("#siteHeader");
-  const headerObserver = new IntersectionObserver(([entry]) => header.classList.toggle("is-visible", !entry.isIntersecting), { threshold: 0.02 });
-  headerObserver.observe($("#home"));
 
   const storyPath = $("#storyPath");
   data.story.forEach((item, index) => {
@@ -134,10 +142,22 @@
   });
 
   const eventSelector = $("#eventSelector"), eventDetail = $("#eventDetail");
+  const eventsSection = $("#celebrations");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let activeEvent = 0, eventTimer = null, eventsVisible = false, eventsHovered = false, eventsFocused = false;
+  function scheduleEventAdvance() {
+    window.clearTimeout(eventTimer);
+    const interactionPaused = eventsHovered || eventsFocused;
+    eventsSection.classList.toggle("event-auto-paused", interactionPaused || !eventsVisible || reducedMotion.matches);
+    if (!eventsVisible || interactionPaused || document.visibilityState === "hidden" || reducedMotion.matches || data.events.length < 2) return;
+    eventTimer = window.setTimeout(() => renderEvent((activeEvent + 1) % data.events.length), 5000);
+  }
   function renderEvent(index) {
+    activeEvent = index;
     const event = data.events[index];
     eventSelector.querySelectorAll("button").forEach((tab, i) => { tab.setAttribute("aria-selected", String(i === index)); tab.tabIndex = i === index ? 0 : -1; });
     eventDetail.style.setProperty("--event-glow", event.tone || "#b88f56");
+    eventDetail.dataset.event = event.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     eventDetail.replaceChildren();
     const ix = document.createElement("span"); ix.className = "event-index"; ix.textContent = `CHAPTER ${String(index + 1).padStart(2, "0")} / ${String(data.events.length).padStart(2, "0")}`;
     const title = document.createElement("h3"); title.textContent = event.name;
@@ -154,16 +174,27 @@
     if (event.mapsUrl) { const maps = document.createElement("a"); maps.href = event.mapsUrl; maps.target = "_blank"; maps.rel = "noreferrer"; maps.textContent = "MAP & DIRECTIONS ↗"; actions.append(maps); }
     if (safeDate(event.dateTime)) { const cal = document.createElement("button"); cal.type = "button"; cal.textContent = "ADD TO CALENDAR +"; cal.addEventListener("click", () => downloadCalendar(event.name, event.dateTime, event.description, event.venue)); actions.append(cal); }
     eventDetail.append(ix, title, description, facts, actions);
+    scheduleEventAdvance();
   }
   data.events.forEach((event, index) => {
     const button = document.createElement("button"); button.type = "button"; button.className = "event-tab"; button.setAttribute("role", "tab"); button.setAttribute("aria-selected", String(index === 0)); button.tabIndex = index === 0 ? 0 : -1;
     const number = document.createElement("span"); number.textContent = String(index + 1).padStart(2, "0");
     const name = document.createElement("span"); name.textContent = event.name;
     button.append(number, name); button.addEventListener("click", () => renderEvent(index));
+    button.addEventListener("pointerup", (event) => { if (event.pointerType !== "mouse") window.setTimeout(() => button.blur(), 0); });
     button.addEventListener("keydown", (e) => { if (["ArrowRight", "ArrowLeft"].includes(e.key)) { e.preventDefault(); const next = (index + (e.key === "ArrowRight" ? 1 : data.events.length - 1)) % data.events.length; eventSelector.children[next].focus(); renderEvent(next); } });
     eventSelector.append(button);
   });
   if (data.events.length) renderEvent(0);
+  eventSelector.addEventListener("pointerenter", () => { eventsHovered = true; scheduleEventAdvance(); });
+  eventSelector.addEventListener("pointerleave", () => { eventsHovered = false; scheduleEventAdvance(); });
+  eventSelector.addEventListener("focusin", () => { eventsFocused = true; scheduleEventAdvance(); });
+  eventSelector.addEventListener("focusout", (event) => { if (!eventSelector.contains(event.relatedTarget)) { eventsFocused = false; scheduleEventAdvance(); } });
+  document.addEventListener("visibilitychange", scheduleEventAdvance);
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver((entries) => { eventsVisible = entries[0].isIntersecting; scheduleEventAdvance(); }, { threshold: 0.18 }).observe(eventsSection);
+  } else { eventsVisible = true; scheduleEventAdvance(); }
+  reducedMotion.addEventListener?.("change", scheduleEventAdvance);
 
   function downloadCalendar(title, iso, description, location) {
     const start = safeDate(iso); if (!start) return;
